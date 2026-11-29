@@ -1,0 +1,3 @@
+# Darwin unfair-lock prototype
+
+Separate source-level implementation, with a heap-allocated stable lock address, Sendable constraints on values and results, and nonblocking acquisition. Six host checks in two optimization modes and linked ARM64 iOS 16.2 library import checks are configured. The local execution environment could not be accessed, so neither compilation nor tests have been verified. This is not an inline native Mutex layout, does not export Synchronization metadata accessors and is not a drop-in replacement. Nonrecursive acquisition may deadlock; do not invoke recursively or suspend inside the synchronous lock body. Unchecked Sendable remains an implementation assertion, not a proof of isolation. Do not distribute as a system dylib.

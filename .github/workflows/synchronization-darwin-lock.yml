@@ -1,0 +1,38 @@
+name: Darwin unfair lock source prototype
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/DarwinLockedCell*.swift'
+      - 'synchronization-compat/Cell.swift'
+      - '.github/workflows/synchronization-darwin-lock.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun swiftc --version > output/compiler.txt
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for opt in Onone O; do
+            xcrun swiftc -swift-version 6 -parse-as-library "-$opt" synchronization-compat/Cell.swift synchronization-compat/DarwinLockedCell.swift synchronization-compat/DarwinLockedCellTest.swift -o "$RUNNER_TEMP/lock"
+            python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]],check=True,timeout=30)' "$RUNNER_TEMP/lock" | tee "output/$opt.host.txt"
+            test "$(grep -c '^PASS ' "output/$opt.host.txt")" -eq 6
+            xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 6 -parse-as-library "-$opt" -emit-library -module-name DarwinCellCompat synchronization-compat/Cell.swift synchronization-compat/DarwinLockedCell.swift -o "output/$opt.dylib"
+            xcrun nm -um "output/$opt.dylib" > "output/$opt.imports.txt"
+            xcrun vtool -show-build "output/$opt.dylib" > "output/$opt.build.txt"
+            grep -Eq 'minos[[:space:]]+16\.2$' "output/$opt.build.txt"
+            if grep -E 'swift_(conformsToProtocol2|getOpaqueTypeMetadata2|getOpaqueTypeConformance2|getTypeByMangledNameInContext2|getTypeByMangledNameInContextInMetadataState2)([[:space:]]|$)' "output/$opt.imports.txt"; then exit 1; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: darwin-lock-evidence
+          path: output/
+          if-no-files-found: warn
