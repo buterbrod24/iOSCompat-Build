@@ -17,3 +17,4 @@ jobs:
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_raw*.py' -v
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_initializer_gate.py' -v
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_witness_policy.py' -v
+      - run: python3 -m unittest discover -s synchronization-compat -p 'test_legacy_inline.py' -v

@@ -1,0 +1,3 @@
+# Legacy inline storage
+
+Reference: swift-5.7.2-RELEASE/include/swift/ABI/ValueWitnessTable.h. The historical isValueInline predicate requires bitwise takability, size <= sizeof(TargetValueBuffer), and alignment <= alignof(TargetValueBuffer). The buffer contains three pointers, giving size 24 and alignment 8 on conventional 64-bit targets. This differs from the literal current raw initializer comparison to NumWords_ValueBuffer. Do not silently substitute one algorithm for the other. Local Swift 6.2.1 Linux baseline measured UInt8 1/1/1, UInt64 8/8/8, Pair 9/16/8, Empty 0/1/1, String 16/16/8, Optional<AnyObject> 8/8/8 (size/stride/alignment). These are actual compiler measurements, not iOS results. New model tests have not been executed.
