@@ -19,11 +19,13 @@ jobs:
           mkdir -p output
           xcrun swiftc --version > output/compiler.txt
           python3 -m unittest discover -s synchronization-compat -p test_inspect_ir.py
+          python3 -m unittest discover -s synchronization-compat -p test_trace_witness.py
           sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
           for opt in Onone O; do
             xcrun --sdk iphoneos swiftc -target arm64-apple-ios18.0 -sdk "$sdk" -swift-version 5 -parse-as-library "-$opt" -module-name SyncABIControl -emit-ir synchronization-compat/ABIControl.swift -o "output/$opt.ll"
             xcrun --sdk iphoneos swiftc -target arm64-apple-ios18.0 -sdk "$sdk" -swift-version 5 -parse-as-library "-$opt" -module-name SyncABIControl -emit-object synchronization-compat/ABIControl.swift -o "output/$opt.o"
             python3 synchronization-compat/inspect_ir.py "output/$opt.ll" > "output/$opt.abi.json"
+            python3 synchronization-compat/trace_witness.py "output/$opt.ll" > "output/$opt.witness.json"
             xcrun nm -um "output/$opt.o" > "output/$opt.imports.txt"
             grep -E 'swift_|Synchronization|Mutex|Cell' "output/$opt.imports.txt" > "output/$opt.runtime.txt" || true
           done
