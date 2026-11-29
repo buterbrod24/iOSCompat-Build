@@ -1,0 +1,3 @@
+# Raw witness flags model
+
+Source: https://github.com/swiftlang/swift/blob/main/include/swift/ABI/MetadataValues.h and stdlib/public/runtime/Metadata.cpp. The upstream header explicitly notes that non-bitwise-borrowability was introduced with Swift 6. The model compares the two current upstream initializers, not historical device behavior. The inline limit is modeled as the literal NumWords_ValueBuffer comparison with assumed value 3, not 24 bytes; verify against the exact upstream revision and target before drawing conclusions. A match of flags is not proof of compatibility. No writes to metadata. Seven tests added, execution not yet verified.
