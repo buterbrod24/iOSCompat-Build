@@ -1,0 +1,3 @@
+# Native metadata layout control
+
+Six generic specializations exercise compiler-mediated MemoryLayout queries on native Mutex and _Cell. The _Cell layout equality check is a hypothesis derived from raw-layout storage and is not presumed to pass. Swift compiler visibility of underscored _Cell can vary; failure to compile is evidence of that limitation, not a reason to synthesize metadata. The modern macOS host executes controls; the iOS 18 ARM64 target emits IR only. MetadataResponse and value witness operations must be investigated independently before any ABI forwarding. No private pointer dereference, fabricated metadata, or new exports. No iOS 16.2 validation. CI pending.
