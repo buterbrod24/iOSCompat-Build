@@ -1,0 +1,17 @@
+name: Raw layout model regression tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/*raw*.py'
+      - '.github/workflows/synchronization-raw-models.yml'
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s synchronization-compat -p 'test_raw*.py' -v

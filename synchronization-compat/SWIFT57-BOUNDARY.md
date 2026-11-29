@@ -1,0 +1,5 @@
+# Swift 5.7.2 historical boundary
+
+Inspected upstream files at swift-5.7.2-RELEASE: https://github.com/swiftlang/swift/blob/swift-5.7.2-RELEASE/include/swift/ABI/MetadataValues.h and https://github.com/swiftlang/swift/blob/swift-5.7.2-RELEASE/stdlib/public/runtime/Metadata.cpp . The historical TargetValueWitnessFlags enum reserves 0xFF800000 as unused. IsNonCopyable, IsNonBitwiseBorrowable and RawLayoutFlags are absent from this header. Neither raw initializer spelling appears in the historical Metadata.cpp. These are source observations, not proof of actual Apple shared-cache exports. Current main MetadataValues.h defines NumWords_ValueBuffer = 3; current Metadata.cpp compares size directly to this constant in the raw initializer. The literal model therefore uses 3, not 24. This is not a recommendation to reproduce that comparison on an older runtime.
+
+Decision: do not forward raw initialization to a presumed old symbol until physical inventory confirms it. Even equal dimensions and flags do not prove compatibility. A legacy runtime cannot be assumed to honor Swift 6 ownership restrictions. No runtime patch or replacement is supplied.
