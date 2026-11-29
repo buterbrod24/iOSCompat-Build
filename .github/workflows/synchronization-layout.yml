@@ -1,0 +1,28 @@
+name: Native synchronization layout evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/LayoutMeasure.swift'
+      - '.github/workflows/synchronization-layout.yml'
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          swiftc --version | tee output/compiler.txt
+          uname -m | tee output/arch.txt
+          swiftc -target "$(uname -m)-apple-macosx15.0" synchronization-compat/LayoutMeasure.swift -o "$RUNNER_TEMP/layout"
+          "$RUNNER_TEMP/layout" | tee output/layout.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-synchronization-layout
+          path: output/
