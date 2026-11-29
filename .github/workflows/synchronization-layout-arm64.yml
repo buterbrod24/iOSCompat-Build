@@ -25,6 +25,9 @@ jobs:
             xcrun nm -u "output/layout-O$opt.o" > "output/O$opt.undefined.txt"
             test ! -s "output/O$opt.undefined.txt"
           done
+          xcrun ar rcs output/libiOSCompatLayout.a output/layout-O2.o
+          xcrun ar -t output/libiOSCompatLayout.a | tee output/archive.txt
+          shasum -a 256 output/libiOSCompatLayout.a > output/archive.sha256
       - uses: actions/upload-artifact@v4
         if: always()
         with:
