@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'synchronization-compat/layout.c'
+      - 'synchronization-compat/LayoutProbe.*'
+      - 'synchronization-compat/LayoutHost.swift'
       - '.github/workflows/synchronization-layout-arm64.yml'
 permissions:
   contents: read
@@ -28,6 +30,12 @@ jobs:
           xcrun ar rcs output/libiOSCompatLayout.a output/layout-O2.o
           xcrun ar -t output/libiOSCompatLayout.a | tee output/archive.txt
           shasum -a 256 output/libiOSCompatLayout.a > output/archive.sha256
+          xcrun clang -target arm64-apple-ios16.2 -ffreestanding -O2 -Wall -Wextra -Werror -c synchronization-compat/LayoutProbe.c -o output/LayoutProbe.o
+          xcrun ar rcs output/libLayoutProbe.a output/LayoutProbe.o output/layout-O2.o
+          xcrun clang -c synchronization-compat/layout.c -o "$RUNNER_TEMP/host-layout.o"
+          xcrun clang -c synchronization-compat/LayoutProbe.c -o "$RUNNER_TEMP/host-probe.o"
+          xcrun swiftc -parse-as-library -import-objc-header synchronization-compat/LayoutProbe.h synchronization-compat/LayoutHost.swift "$RUNNER_TEMP/host-layout.o" "$RUNNER_TEMP/host-probe.o" -o "$RUNNER_TEMP/layout-host"
+          "$RUNNER_TEMP/layout-host" | tee output/host.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
