@@ -1,0 +1,3 @@
+# Linked layout calculator
+
+Local Clang 17 compiled the repository layout.c to Mach-O ARM64, minimum iOS 16.2, with no undefined symbols. Local ld64.lld rejected platform iOS; no dylib was generated. The Apple SDK workflow is configured to link and ad-hoc sign a standalone calculator dylib, inspect exports and dependencies, and record its hash. CI execution is unverified. Local Linux C11 shared-library test compared 8000 combinations with an independent Python formula, including 544 expected overflow rejections with unchanged output. No actual Swift metadata mutation or binary Synchronization compatibility is claimed. Do not substitute this calculator for libswiftSynchronization.

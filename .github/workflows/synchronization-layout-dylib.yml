@@ -1,0 +1,34 @@
+name: iOS layout calculator dylib
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/layout.c'
+      - '.github/workflows/synchronization-layout-dylib.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios16.2 -isysroot "$sdk" -std=c11 -O2 -Wall -Wextra -Werror -dynamiclib -Wl,-install_name,@rpath/libiOSCompatLayout.dylib synchronization-compat/layout.c -o output/libiOSCompatLayout.dylib
+          xcrun vtool -show-build output/libiOSCompatLayout.dylib | tee output/build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
+          xcrun nm -gU output/libiOSCompatLayout.dylib | tee output/exports.txt
+          grep -Eq '[[:space:]]_raw_layout$' output/exports.txt
+          xcrun otool -L output/libiOSCompatLayout.dylib | tee output/dependencies.txt
+          codesign --force --sign - output/libiOSCompatLayout.dylib
+          codesign --verify --strict output/libiOSCompatLayout.dylib
+          shasum -a 256 output/libiOSCompatLayout.dylib > output/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layout-ios16-dylib
+          path: output/
