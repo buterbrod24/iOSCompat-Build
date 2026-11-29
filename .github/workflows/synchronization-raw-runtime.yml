@@ -1,0 +1,27 @@
+name: Raw runtime symbol inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/RawRuntimeProbe.c'
+      - '.github/workflows/synchronization-raw-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.2 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -Wall -Wextra -Werror synchronization-compat/RawRuntimeProbe.c -o output/RawRuntimeProbe
+          xcrun vtool -show-build output/RawRuntimeProbe > output/build.txt
+          xcrun nm -um output/RawRuntimeProbe > output/imports.txt
+          codesign --force --sign - output/RawRuntimeProbe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-runtime-probe
+          path: output/
