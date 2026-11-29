@@ -1,0 +1,34 @@
+name: CompatCell ownership and imports
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/Cell*.swift'
+      - '.github/workflows/synchronization-cell.yml'
+permissions:
+  contents: read
+jobs:
+  cell:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun swiftc --version > output/compiler.txt
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for opt in Onone O; do
+            xcrun swiftc -swift-version 6 -parse-as-library "-$opt" synchronization-compat/Cell.swift synchronization-compat/CellTest.swift -o "$RUNNER_TEMP/cell"
+            "$RUNNER_TEMP/cell" | tee "output/$opt.host.txt"
+            xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 6 -parse-as-library "-$opt" -module-name CompatCell -emit-object synchronization-compat/Cell.swift -o "output/$opt.o"
+            xcrun nm -um "output/$opt.o" > "output/$opt.imports.txt"
+            if grep -E 'swift_(conformsToProtocol2|getOpaqueTypeMetadata2|getOpaqueTypeConformance2|getTypeByMangledNameInContext2|getTypeByMangledNameInContextInMetadataState2)([[:space:]]|$)' "output/$opt.imports.txt"; then exit 1; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compat-cell-ios16-imports
+          path: output/
+          if-no-files-found: warn
