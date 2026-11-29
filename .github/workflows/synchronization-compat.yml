@@ -1,0 +1,39 @@
+name: Synchronization source-level controls
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/**'
+      - '.github/workflows/synchronization-compat.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          for opt in Onone O; do
+            dir="$RUNNER_TEMP/sync-$opt"
+            mkdir -p "$dir"
+            swiftc -swift-version 5 "-$opt" -parse-as-library -module-name SwiftSynchronizationCompat -emit-library -emit-module -emit-module-path "$dir/SwiftSynchronizationCompat.swiftmodule" synchronization-compat/Candidate.swift -Xlinker -install_name -Xlinker @rpath/libSwiftSynchronizationCompat.dylib -o "$dir/libSwiftSynchronizationCompat.dylib"
+            swiftc -swift-version 5 "-$opt" -parse-as-library -I "$dir" -L "$dir" -lSwiftSynchronizationCompat -Xlinker -rpath -Xlinker "$dir" synchronization-compat/Measure.swift -o "$dir/measure"
+            "$dir/measure" | tee "output/$opt.txt"
+            grep -Fx 'TOTAL 8/8' "output/$opt.txt"
+          done
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -O -parse-as-library -module-name SwiftSynchronizationCompat -emit-library synchronization-compat/Candidate.swift -o output/libSwiftSynchronizationCompat.dylib
+          xcrun nm -um output/libSwiftSynchronizationCompat.dylib > output/imports.txt
+          xcrun vtool -show-build output/libSwiftSynchronizationCompat.dylib | tee output/build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
+          codesign --force --sign - output/libSwiftSynchronizationCompat.dylib
+          codesign --verify --strict output/libSwiftSynchronizationCompat.dylib
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synchronization-controls
+          path: output/
