@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'unified/**'
+      - 'synchronization-compat/layout.c'
+      - 'synchronization-compat/LayoutProbe.*'
       - 'array-compat/MutationCandidate.swift'
       - 'metadata-compat/ContextFixture.swift'
       - 'metadata-compat/WitnessFixture.swift'
@@ -81,8 +83,12 @@ jobs:
           for lib in "$app"/Frameworks/*.dylib; do
             xcrun vtool -show-build "$lib" | grep -Eq 'minos[[:space:]]+16\.2$'
           done
+          for src in layout LayoutProbe; do
+            xcrun --sdk iphoneos clang -target arm64-apple-ios16.2 -isysroot "$sdk" -std=c11 -O2 -Wall -Wextra -Werror -c "synchronization-compat/$src.c" -o "$modules/$src.o"
+          done
+          xcrun ar rcs "$modules/libLayoutProbe.a" "$modules/LayoutProbe.o" "$modules/layout.o"
           cp unified/Info.plist "$app/Info.plist"
-          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -O unified/Loader.swift unified/Suites.swift unified/Measure.swift research/LegacyChange.swift probe-v3-prep/ReserveProbe.swift activity-protocol/Candidate.swift executor-research/Checks.swift metadata-compat/Candidate.swift metadata-compat/MangledLookup.swift unified/RegistryChecks.swift unified/MangledChecks.swift unified/UnifiedContextChecks.swift metadata-compat/ContextFixture.swift -o "$app/UnifiedProbe"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -O unified/Loader.swift unified/Suites.swift unified/Measure.swift research/LegacyChange.swift probe-v3-prep/ReserveProbe.swift activity-protocol/Candidate.swift executor-research/Checks.swift metadata-compat/Candidate.swift metadata-compat/MangledLookup.swift unified/RegistryChecks.swift unified/MangledChecks.swift unified/UnifiedContextChecks.swift metadata-compat/ContextFixture.swift -import-objc-header synchronization-compat/LayoutProbe.h "$modules/libLayoutProbe.a" -o "$app/UnifiedProbe"
           xcrun vtool -show-build "$app/UnifiedProbe" | tee "$out/build.txt"
           grep -Eq 'minos[[:space:]]+16\.2$' "$out/build.txt"
           xcrun otool -L "$app/UnifiedProbe" | tee "$out/dependencies.txt"
@@ -100,12 +106,12 @@ jobs:
           python3 unified/audit_imports.py "$out/audit"
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
-          (cd build/unified && zip -qry "$out/iOSCompat-UnifiedProbe-0.7.0.ipa" Payload)
-          unzip -t "$out/iOSCompat-UnifiedProbe-0.7.0.ipa"
+          (cd build/unified && zip -qry "$out/iOSCompat-UnifiedProbe-0.8.0.ipa" Payload)
+          unzip -t "$out/iOSCompat-UnifiedProbe-0.8.0.ipa"
       - uses: actions/upload-artifact@v4
         with:
           name: unified-device-probe
-          path: output-unified/iOSCompat-UnifiedProbe-0.7.0.ipa
+          path: output-unified/iOSCompat-UnifiedProbe-0.8.0.ipa
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

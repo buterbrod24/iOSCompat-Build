@@ -162,6 +162,23 @@ func require(_ ok: Bool, _ why: String) throws {
             try require(rows.count == 6 && rows.allSatisfy { $0.1 }, detail)
             return "6/6 source-level contextual generic subchecks\n" + detail
         })
+        tests.append(.init(name:"Synchronization / raw runtime exports evidence") {
+            try self.exports("/usr/lib/swift/libswiftCore.dylib", [
+                "swift_initRawStructMetadata", "swift_initRawStructMetadata2",
+                "swift_initStructMetadata", "swift_allocateGenericValueMetadata",
+                "swift_checkMetadataState", "swift_getGenericMetadata"])
+        })
+        tests.append(.init(name:"Synchronization / ARM64 C11 layout calculator") {
+            let names = ["overflow preserves output", "negative array count",
+                         "unknown flags rejected", "null input rejected",
+                         "null output rejected", "in-place calculation", "invalid alignment rejected"]
+            let mask = layout_probe()
+            let detail = names.enumerated().map { i, name in
+                "\(mask & (UInt32(1) << i) != 0 ? "PASS" : "FAIL") \(name)"
+            }.joined(separator:"\n")
+            try require(mask == 127, "mask \(mask)/127\n" + detail)
+            return "7/7 isolated calculator subchecks; no live metadata writes\n" + detail
+        })
         return tests
     }
 
