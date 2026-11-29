@@ -6,6 +6,7 @@ on:
     paths:
       - 'synchronization-compat/*.py'
       - 'synchronization-compat/layout.c'
+      - 'synchronization-compat/layout_edge.c'
       - '.github/workflows/synchronization-raw-models.yml'
 permissions:
   contents: read
@@ -21,3 +22,6 @@ jobs:
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_legacy_inline.py' -v
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_type_layout.py' -v
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_layout_c.py' -v
+      - run: |
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=undefined,address -O2 synchronization-compat/layout_edge.c -o /tmp/layout-edge
+          /tmp/layout-edge
