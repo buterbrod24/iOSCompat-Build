@@ -1,0 +1,35 @@
+name: Compare ordinary and native synchronization layouts
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/LayoutCompare.swift'
+      - 'synchronization-compat/LegacyLayout.swift'
+      - '.github/workflows/synchronization-layout-compare.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun swiftc --version > output/compiler.txt
+          uname -m > output/arch.txt
+          for opt in Onone O; do
+            xcrun swiftc -swift-version 5 -parse-as-library "-$opt" synchronization-compat/LegacyLayout.swift -o "$RUNNER_TEMP/legacy"
+            "$RUNNER_TEMP/legacy" | tee "output/$opt.legacy.txt"
+            grep -Fx 'TOTAL 9/9' "output/$opt.legacy.txt"
+            xcrun swiftc -target "$(uname -m)-apple-macosx15.0" -swift-version 5 -parse-as-library "-$opt" synchronization-compat/LayoutCompare.swift -o "$RUNNER_TEMP/compare"
+            "$RUNNER_TEMP/compare" | tee "output/$opt.compare.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synchronization-layout-comparison
+          path: output/
+          if-no-files-found: warn

@@ -1,0 +1,3 @@
+# Layout comparison
+
+The previous strict zero-sized field offset hypothesis was invalid as a general storage requirement. LegacyLayout now records the offset but does not require a particular offset for empty values; all nonempty offset and size/stride/alignment requirements remain. The historical 9/9 versus 8/9 observations remain in LEGACY-LAYOUT.md. LayoutCompare reports native Mutex and ordinary generic storage side by side for seven copyable types on the same host/compiler. Differences are evidence, not silently normalized. No claims of matching witness identity, noncopyable semantics, locking implementation, or Darwin/iOS 16.2 ABI. New sources and workflow have not been executed.

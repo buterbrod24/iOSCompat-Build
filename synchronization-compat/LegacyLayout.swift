@@ -14,7 +14,9 @@ final class Token {}
     let expectedAlignment = max(4, alignment)
     let expectedStride = (expectedSize + expectedAlignment - 1) & ~(expectedAlignment - 1)
     let actual = MemoryLayout<LegacyStorage<T>>.offset(of: \.cell)
-    let ok = actual == offset && MemoryLayout<LegacyCell<T>>.size == MemoryLayout<T>.size &&
+    // Zero-sized fields need no physical storage; their key-path offset is not an ABI guarantee.
+    let offsetOK = MemoryLayout<T>.size == 0 || actual == offset
+    let ok = offsetOK && MemoryLayout<LegacyCell<T>>.size == MemoryLayout<T>.size &&
         MemoryLayout<LegacyStorage<T>>.size == expectedSize &&
         MemoryLayout<LegacyStorage<T>>.alignment == expectedAlignment &&
         MemoryLayout<LegacyStorage<T>>.stride == expectedStride
