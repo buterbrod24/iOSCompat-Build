@@ -1,0 +1,32 @@
+name: Native synchronization ownership controls
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/OwnershipMeasure.swift'
+      - '.github/workflows/synchronization-ownership.yml'
+permissions:
+  contents: read
+jobs:
+  ownership:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun swiftc --version | tee output/compiler.txt
+          uname -m | tee output/arch.txt
+          for opt in Onone O; do
+            xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" -parse-as-library "-$opt" synchronization-compat/OwnershipMeasure.swift -o "$RUNNER_TEMP/ownership"
+            "$RUNNER_TEMP/ownership" | tee "output/$opt.txt"
+            grep -Fx 'TOTAL 7/7' "output/$opt.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synchronization-ownership-evidence
+          path: output/
+          if-no-files-found: warn
