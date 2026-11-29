@@ -1,0 +1,38 @@
+name: Ordinary generic storage layout baseline
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/LegacyLayout.swift'
+      - '.github/workflows/synchronization-legacy-layout.yml'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun swiftc --version > output/compiler.txt
+          uname -m > output/arch.txt
+          for opt in Onone O; do
+            xcrun swiftc -swift-version 5 -parse-as-library "-$opt" synchronization-compat/LegacyLayout.swift -o "$RUNNER_TEMP/layout"
+            set +e
+            "$RUNNER_TEMP/layout" > "output/$opt.txt" 2>&1
+            status=$?
+            set -e
+            echo "$status" > "output/$opt.exit.txt"
+            cat "output/$opt.txt"
+          done
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -O -emit-ir synchronization-compat/LegacyLayout.swift -o output/ios16.2.ll
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-generic-layout-evidence
+          path: output/
+          if-no-files-found: warn
