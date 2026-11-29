@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'synchronization-compat/*.py'
+      - 'synchronization-compat/layout.c'
       - '.github/workflows/synchronization-raw-models.yml'
 permissions:
   contents: read
@@ -19,3 +20,4 @@ jobs:
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_witness_policy.py' -v
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_legacy_inline.py' -v
       - run: python3 -m unittest discover -s synchronization-compat -p 'test_type_layout.py' -v
+      - run: python3 -m unittest discover -s synchronization-compat -p 'test_layout_c.py' -v

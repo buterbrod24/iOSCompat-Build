@@ -1,0 +1,3 @@
+# C11 offline raw layout calculator
+
+Local cc build with -std=c11 -Wall -Wextra -Werror -shared -fPIC succeeded on Linux x86_64. A ctypes matrix of 8000 combinations matched an independently expressed Python formula, including expected overflow status. The committed unittest additionally compares with the repository TypeLayout class and checks unchanged output on overflow; that exact test has not yet been executed. The record is not a real metadata object and contains no witness pointers. The literal upstream size > 3 rule is retained. No Swift runtime calls, Darwin verification, or binary shim.
