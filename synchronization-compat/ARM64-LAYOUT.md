@@ -1,0 +1,3 @@
+# Freestanding ARM64 layout calculator
+
+Verified layout.c from 9528bbd locally using clang 17.0.0 (Swift LLVM 10999b6d034fe318f3d56c83bddb6572593a8bb0), target arm64-apple-ios16.2, -ffreestanding -std=c11 -Wall -Wextra -Werror, -O0 and -O2. Both produced Mach-O ARM64 objects. llvm-objdump --macho --syms showed _raw_layout and ltmp0, no undefined symbols. Optimized object LC_BUILD_VERSION: platform ios, minos 16.2, sdk n/a; LC_DYSYMTAB nundefsym 0. No Apple SDK used, no linked dylib or device execution. This is an offline record calculator, not a Swift metadata initializer. CI reproduces object compilation and inventories headers; CI execution pending.

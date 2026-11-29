@@ -1,0 +1,32 @@
+name: Freestanding ARM64 layout calculator
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/layout.c'
+      - '.github/workflows/synchronization-layout-arm64.yml'
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun clang --version > output/compiler.txt
+          for opt in 0 2; do
+            xcrun clang -target arm64-apple-ios16.2 -ffreestanding -std=c11 -Wall -Wextra -Werror "-O$opt" -c synchronization-compat/layout.c -o "output/layout-O$opt.o"
+            xcrun vtool -show-build "output/layout-O$opt.o" | tee "output/O$opt.build.txt"
+            grep -Eq 'minos[[:space:]]+16\.2$' "output/O$opt.build.txt"
+            xcrun nm -u "output/layout-O$opt.o" > "output/O$opt.undefined.txt"
+            test ! -s "output/O$opt.undefined.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layout-arm64-objects
+          path: output/
