@@ -1,0 +1,38 @@
+name: Generic storage device controls
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/Storage*.swift'
+      - '.github/workflows/synchronization-storage-device.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          app="$PWD/build/storage/Payload/StorageProbe.app"
+          mkdir -p "$app" output
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -O synchronization-compat/StorageChecks.swift synchronization-compat/StorageDevice.swift -o "$app/StorageProbe"
+          cp unified/Info.plist "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable StorageProbe' -c 'Set :CFBundleIdentifier net.ioscompat.storageprobe' -c 'Set :CFBundleName StorageProbe' -c 'Set :CFBundleDisplayName Storage Probe' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          xcrun vtool -show-build "$app/StorageProbe" | tee output/build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
+          xcrun nm -um "$app/StorageProbe" > output/imports.txt
+          if grep -E 'swift_(conformsToProtocol2|getOpaqueTypeMetadata2|getOpaqueTypeConformance2|getTypeByMangledNameInContext2|getTypeByMangledNameInContextInMetadataState2)([[:space:]]|$)' output/imports.txt; then exit 1; fi
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          (cd build/storage && zip -qry "$GITHUB_WORKSPACE/output/iOSCompat-StorageProbe-0.1.0.ipa" Payload)
+          unzip -t output/iOSCompat-StorageProbe-0.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: storage-device-evidence
+          path: output/
+          if-no-files-found: warn

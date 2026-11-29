@@ -1,0 +1,3 @@
+# Physical device generic storage control
+
+Seven copyable-value checks use standard typed Swift pointer operations to initialize, copy, move and destroy compiler-owned values, including reference lifetime. Source is not deinitialized after move. Batch-level persistent START record precedes execution. Target iOS 16.2; no private metadata dereference, fabricated descriptors, or noncopyable ABI claim. No Synchronization dependency is intended. CI compilation and physical execution pending. This tests old runtime behavior only after a real device run; it is not a binary Mutex or _Cell implementation.
