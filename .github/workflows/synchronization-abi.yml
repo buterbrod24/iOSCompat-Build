@@ -1,0 +1,33 @@
+name: Synchronization compiler ABI evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/ABIControl.swift'
+      - '.github/workflows/synchronization-abi.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun swiftc --version > output/compiler.txt
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for opt in Onone O; do
+            xcrun --sdk iphoneos swiftc -target arm64-apple-ios18.0 -sdk "$sdk" -swift-version 5 -parse-as-library "-$opt" -module-name SyncABIControl -emit-ir synchronization-compat/ABIControl.swift -o "output/$opt.ll"
+            xcrun --sdk iphoneos swiftc -target arm64-apple-ios18.0 -sdk "$sdk" -swift-version 5 -parse-as-library "-$opt" -module-name SyncABIControl -emit-object synchronization-compat/ABIControl.swift -o "output/$opt.o"
+            xcrun nm -um "output/$opt.o" > "output/$opt.imports.txt"
+            grep -E 'swift_|Synchronization|Mutex|Cell' "output/$opt.imports.txt" > "output/$opt.runtime.txt" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synchronization-arm64-abi-evidence
+          path: output/
+          if-no-files-found: warn

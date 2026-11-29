@@ -1,0 +1,3 @@
+# Compiler-generated ABI control
+
+Compile a concrete UInt64 control and a generic consuming-value control with native Mutex on ARM64 iOS 18.0, using Swift language mode 5 and both optimization levels. Preserve LLVM IR and undefined-symbol inventory. The purpose is to distinguish compiler-inlined locking and storage operations from calls to external metadata accessors and runtime functions. The iOS 18 target is a modern reference, not a deployment claim for 16.2. The generic control covers copyable values only; the separate ownership experiment covers noncopyable values. No metadata pointers are read or fabricated. CI results pending.
