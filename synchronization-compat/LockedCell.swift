@@ -1,5 +1,4 @@
 import Foundation
-
 // Reference-based source prototype, not native Mutex ABI.
 public final class LockedCell<Value: ~Copyable>: @unchecked Sendable {
     private let lock = NSLock()
@@ -9,5 +8,10 @@ public final class LockedCell<Value: ~Copyable>: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return try cell.withValue(body)
+    }
+    public func withLockIfAvailable<Result>(_ body: (inout Value) throws -> Result) rethrows -> Result? {
+        guard lock.try() else { return nil }
+        defer { lock.unlock() }
+        return .some(try cell.withValue(body))
     }
 }
