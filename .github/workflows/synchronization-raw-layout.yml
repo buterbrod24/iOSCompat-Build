@@ -1,0 +1,33 @@
+name: Raw-layout reference measurements
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/RawLayoutMeasure.swift'
+      - '.github/workflows/synchronization-raw-layout.yml'
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun swiftc --version > output/compiler.txt
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for opt in Onone O; do
+            xcrun swiftc -target "$(uname -m)-apple-macosx15.0" -swift-version 6 -enable-experimental-feature RawLayout -parse-as-library "-$opt" synchronization-compat/RawLayoutMeasure.swift -o "$RUNNER_TEMP/measure"
+            "$RUNNER_TEMP/measure" | tee "output/$opt.host.txt"
+            xcrun --sdk iphoneos swiftc -target arm64-apple-ios18.0 -sdk "$sdk" -swift-version 6 -enable-experimental-feature RawLayout -parse-as-library "-$opt" -emit-ir synchronization-compat/RawLayoutMeasure.swift -o "output/$opt.ll"
+            grep -E 'swift_initRawStructMetadata|swift_allocateGenericValueMetadata' "output/$opt.ll" > "output/$opt.raw.txt" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raw-layout-evidence
+          path: output/
+          if-no-files-found: warn
