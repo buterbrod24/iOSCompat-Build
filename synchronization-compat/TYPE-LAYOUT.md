@@ -1,0 +1,3 @@
+# Offline TypeLayout calculation
+
+Eight tests executed locally with Python 3.13.5: all passed. The little-endian QQII serialization is an experimental 64-bit record corresponding to size, stride, flags and extra inhabitant count; the test establishes its own encoding, not actual Darwin memory layout. Raw flag calculation reproduces the previously inspected upstream literal size > 3 condition, not the historical inline predicate. Checked multiplication rejects overflow instead of reproducing wraparound. Zero stride is permitted for the raw array model. No runtime metadata mutation, no witness function pointers, no binary compatibility claim. Earlier accumulated CI tests were not run in this session.
