@@ -1,0 +1,45 @@
+name: Standalone practical iOS 16.2 probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'synchronization-compat/PracticalProbe.swift'
+      - 'synchronization-compat/StorageChecks.swift'
+      - 'synchronization-compat/LayoutProbe.*'
+      - 'synchronization-compat/layout.c'
+      - 'unified/Info.plist'
+      - '.github/workflows/practical-probe.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          app="$PWD/build/practical/Payload/PracticalProbe.app"
+          mkdir -p "$app" output
+          for src in layout LayoutProbe; do
+            xcrun --sdk iphoneos clang -target arm64-apple-ios16.2 -isysroot "$sdk" -std=c11 -O2 -Wall -Wextra -Werror -c "synchronization-compat/$src.c" -o "$RUNNER_TEMP/$src.o"
+          done
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -O -import-objc-header synchronization-compat/LayoutProbe.h synchronization-compat/PracticalProbe.swift synchronization-compat/StorageChecks.swift "$RUNNER_TEMP/layout.o" "$RUNNER_TEMP/LayoutProbe.o" -o "$app/PracticalProbe"
+          cp unified/Info.plist "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable PracticalProbe' -c 'Set :CFBundleIdentifier net.ioscompat.practicalprobe' -c 'Set :CFBundleName PracticalProbe' -c 'Set :CFBundleDisplayName iOSCompat Practical' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          xcrun vtool -show-build "$app/PracticalProbe" | tee output/build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
+          xcrun nm -um "$app/PracticalProbe" > output/imports.txt
+          python3 -c 'import sys; sys.path.insert(0,"unified"); from audit_imports import blocked_symbols; from pathlib import Path; b=blocked_symbols(Path("output/imports.txt").read_text()); print(b); sys.exit(bool(b))'
+          xcrun otool -L "$app/PracticalProbe" > output/dependencies.txt
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          (cd build/practical && zip -qry "$GITHUB_WORKSPACE/output/iOSCompat-PracticalProbe-0.1.0.ipa" Payload)
+          unzip -t output/iOSCompat-PracticalProbe-0.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: practical-ios16-probe
+          path: output/
