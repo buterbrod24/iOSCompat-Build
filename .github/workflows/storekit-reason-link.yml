@@ -1,0 +1,72 @@
+name: StoreKit reason independent link and device probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'storekit-compat/reason-link/**'
+      - '.github/workflows/storekit-reason-link.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile independent client and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output "$RUNNER_TEMP/reason-link"
+          p=storekit-compat/reason-link
+          d="$RUNNER_TEMP/reason-link"
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          flags=(-target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone)
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name StockReasonIOS -emit-object "$p/StockChecks.swift" -o "$d/stock.o"
+          shasum -a 256 "$d/stock.o" > "$d/stock.sha"
+          xcrun nm -ju "$d/stock.o" > output/stock-imports.txt
+          cat storekit-compat/SubscriptionStatus.swift storekit-compat/RenewalPayload.swift storekit-compat/RenewalDate.swift storekit-compat/reason/ReasonValue.swift storekit-compat/reason/ReasonResearch.swift > "$d/Combined.swift"
+          aliases=()
+          while read -r source target; do
+            aliases+=(-Xlinker -alias -Xlinker "$source" -Xlinker "$target")
+          done < "$p/aliases.tsv"
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name StoreKitCompat -emit-library "$d/Combined.swift" "${aliases[@]}" -Xlinker -install_name -Xlinker @rpath/libStoreKitCompat.dylib -o "$d/libStoreKitCompat.dylib"
+          shasum -a 256 -c "$d/stock.sha"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -emit-library "$d/stock.o" "$d/libStoreKitCompat.dylib" -Xlinker -rpath -Xlinker @loader_path -Xlinker -install_name -Xlinker @rpath/libStockReasonIOS.dylib -o "$d/libStockReasonIOS.dylib"
+          xcrun nm -gU "$d/libStoreKitCompat.dylib" > output/exports.txt
+          xcrun nm -um "$d/libStockReasonIOS.dylib" > output/bindings.txt
+          python3 "$p/check.py" "$p/aliases.tsv" output/stock-imports.txt output/exports.txt output/bindings.txt | tee output/gate.txt
+          for lib in "$d/"*.dylib; do
+            xcrun vtool -show-build "$lib" | tee "output/$(basename "$lib")-build.txt"
+            grep -Eq 'minos[[:space:]]+16\.2$' "output/$(basename "$lib")-build.txt"
+            xcrun otool -L "$lib" > "output/$(basename "$lib")-deps.txt"
+          done
+      - name: Package original diagnostic app
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          d="$RUNNER_TEMP/reason-link"
+          app="$PWD/build/reason-link/Payload/ReasonProbe.app"
+          mkdir -p "$app/Frameworks" output-device
+          cp "$d/"*.dylib "$app/Frameworks/"
+          cp unified/Info.plist "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable ReasonProbe' -c 'Set :CFBundleIdentifier net.ioscompat.reasonprobe' -c 'Set :CFBundleName ReasonProbe' -c 'Set :CFBundleDisplayName Reason Probe' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library storekit-compat/reason-link/DeviceProbe.swift -o "$app/ReasonProbe"
+          for lib in "$app/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          (cd build/reason-link && zip -qry "$GITHUB_WORKSPACE/output-device/ReasonProbe-0.1.0.ipa" Payload)
+          unzip -t output-device/ReasonProbe-0.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reason-link-device-probe
+          path: output-device/ReasonProbe-0.1.0.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reason-link-evidence
+          path: output/
+          if-no-files-found: warn
