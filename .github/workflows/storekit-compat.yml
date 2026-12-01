@@ -1,0 +1,64 @@
+name: StoreKit compatibility candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'storekit-compat/**'
+      - '.github/workflows/storekit-compat.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile candidate and inspect independent SDK client
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun swiftc -version | tee output/compiler.txt
+          flags=(-sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone)
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -target arm64-apple-ios16.2 -module-name StoreKitCompat -emit-ir storekit-compat/SubscriptionStatus.swift -o output/candidate.ll
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -target arm64-apple-ios17.0 -module-name StockClient -emit-ir storekit-compat/StockClient.swift -o output/client.ll
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -target arm64-apple-ios16.2 -module-name StoreKitCompat -emit-library storekit-compat/SubscriptionStatus.swift -Xlinker -install_name -Xlinker @rpath/libStoreKitCompat.dylib -o output/libStoreKitCompat.dylib
+          xcrun vtool -show-build output/libStoreKitCompat.dylib | tee output/build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
+          xcrun nm -gjU output/libStoreKitCompat.dylib > output/exports.txt
+          xcrun nm -um output/libStoreKitCompat.dylib > output/imports.txt
+          xcrun otool -L output/libStoreKitCompat.dylib > output/dependencies.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          name = '$s8StoreKit11TransactionV18subscriptionStatusAA7ProductV16SubscriptionInfoV0E0VSgvg'
+          exports = set(Path('output/exports.txt').read_text().splitlines())
+          imports = Path('output/imports.txt').read_text()
+          for sym in (name, name+'Tu'):
+              assert '_'+sym in exports, 'Missing export: '+sym
+              assert '_'+sym not in imports, 'Unexpected self import: '+sym
+          ir = Path('output/candidate.ll').read_text()
+          client = Path('output/client.ll').read_text()
+          decl = next(x for x in ir.splitlines() if x.startswith('define ') and '@"'+name+'"(' in x)
+          assert 'swifttailcc' in decl and 'swiftasync' in decl and 'swiftself' in decl, decl
+          assert name+'Tu' in client, 'Stock client did not reference async function descriptor'
+          report = 'Candidate exports 2/2; async calling convention and self/context markers present. Independent client references descriptor. Full ABI and device behavior not yet verified.\n'+decl+'\n'
+          Path('output/gate.txt').write_text(report)
+          print(report)
+          PY
+          codesign --force --sign - output/libStoreKitCompat.dylib
+          codesign --verify --strict output/libStoreKitCompat.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storekit-compat-candidate
+          path: output/libStoreKitCompat.dylib
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: storekit-compat-evidence
+          path: |
+            output/*.txt
+            output/*.ll
+          if-no-files-found: warn
