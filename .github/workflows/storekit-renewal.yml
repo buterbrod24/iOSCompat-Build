@@ -1,0 +1,74 @@
+name: StoreKit renewal date candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'storekit-compat/Renewal*.swift'
+      - 'storekit-compat/tests/**'
+      - '.github/workflows/storekit-renewal.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          xcrun swiftc storekit-compat/RenewalPayload.swift storekit-compat/tests/main.swift -o "$RUNNER_TEMP/renewal-tests"
+          "$RUNNER_TEMP/renewal-tests" | tee output/tests.txt
+          grep -Fx 'TOTAL 12/12' output/tests.txt
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          flags=(-sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone)
+          cat storekit-compat/SubscriptionStatus.swift storekit-compat/RenewalPayload.swift storekit-compat/RenewalDate.swift > "$RUNNER_TEMP/Combined.swift"
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -target arm64-apple-ios16.2 -module-name StoreKitCompat -emit-ir "$RUNNER_TEMP/Combined.swift" -o output/candidate.ll
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -target arm64-apple-ios17.0 -module-name RenewalStockClient -emit-ir storekit-compat/RenewalStockClient.swift -o output/client.ll
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -target arm64-apple-ios16.2 -module-name StoreKitCompat -emit-library "$RUNNER_TEMP/Combined.swift" -Xlinker -install_name -Xlinker @rpath/libStoreKitCompat.dylib -o output/libStoreKitCompat.dylib
+          xcrun nm -gjU output/libStoreKitCompat.dylib > output/exports.txt
+          xcrun nm -um output/libStoreKitCompat.dylib > output/imports.txt
+          xcrun otool -L output/libStoreKitCompat.dylib > output/dependencies.txt
+          xcrun vtool -show-build output/libStoreKitCompat.dylib | tee output/build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s='$s8StoreKit11TransactionV18subscriptionStatusAA7ProductV16SubscriptionInfoV0E0VSgvg'
+          d='$s8StoreKit7ProductV16SubscriptionInfoV07RenewalE0V11renewalDate10Foundation0H0VSgvg'
+          exports=set(Path('output/exports.txt').read_text().splitlines())
+          imports=Path('output/imports.txt').read_text()
+          for sym in (s,s+'Tu',d):
+              assert '_'+sym in exports, sym
+              assert '_'+sym not in imports, sym
+          def signature(path,prefix):
+              return next(l for l in Path(path).read_text().splitlines() if l.startswith(prefix) and '@"'+d+'"(' in l)
+          a=signature('output/candidate.ll','define ')
+          b=signature('output/client.ll','declare ')
+          def shape(line):
+              pre,args=line.split('@"'+d+'"(',1)
+              args=args.split(')',1)[0]
+              ret=re.search(r'swiftcc (.+?) $',pre)
+              assert ret, line
+              return (ret.group(1).strip(),len(args.split(',')), 'sret' in args, 'swiftself' in args)
+          assert shape(a)==shape(b),(a,b)
+          Path('output/gate.txt').write_text('3/3 exports; renewal return and argument shape match; not full ABI or device proof.\n'+a+'\n'+b+'\n')
+          PY
+          codesign --force --sign - output/libStoreKitCompat.dylib
+          codesign --verify --strict output/libStoreKitCompat.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storekit-renewal-candidate
+          path: output/libStoreKitCompat.dylib
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: storekit-renewal-evidence
+          path: |
+            output/*.txt
+            output/*.ll
+          if-no-files-found: warn
