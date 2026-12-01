@@ -52,7 +52,7 @@ jobs:
           mkdir -p "$app/Frameworks" output-device
           cp "$d/"*.dylib "$app/Frameworks/"
           cp unified/Info.plist "$app/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable ReasonProbe' -c 'Set :CFBundleIdentifier net.ioscompat.reasonprobe' -c 'Set :CFBundleName ReasonProbe' -c 'Set :CFBundleDisplayName Reason Probe' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable ReasonProbe' -c 'Set :CFBundleIdentifier net.ioscompat.reasonprobe' -c 'Set :CFBundleName ReasonProbe' -c 'Set :CFBundleDisplayName Reason Probe' -c 'Set :CFBundleShortVersionString 0.1.1' -c 'Set :CFBundleVersion 2' "$app/Info.plist"
           xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library storekit-compat/reason-link/DeviceProbe.swift -o "$app/ReasonProbe"
           for lib in "$app/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
           codesign --force --sign - "$app"

@@ -11,7 +11,7 @@ private struct ProbeView: View {
     @State private var ran = false
     private var path: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ReasonProbe-0.1.0.txt")
+            .appendingPathComponent("ReasonProbe-0.1.1.txt")
     }
     private func persist(_ message: String) {
         report += "\n" + message
@@ -20,7 +20,7 @@ private struct ProbeView: View {
     }
     var body: some View {
         VStack(spacing: 16) {
-            Text("StoreKit Reason Probe").font(.title2.bold())
+            Text("StoreKit Reason Probe 0.1.1").font(.title2.bold())
             Button("Run ABI checks") { ran = true; run() }.disabled(ran)
             if ran { ShareLink(item: path) { Text("Share report") } }
             ScrollView { Text(report).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
@@ -41,12 +41,13 @@ private struct ProbeView: View {
         }
         let symbols = ["$s8StoreKit11TransactionV6ReasonV7renewalAEvgZ",
                        "$s8StoreKit11TransactionV6ReasonVMa",
+                       "$s8StoreKit11TransactionV6ReasonVMn",
                        "$s8StoreKit11TransactionV6ReasonVSQAAMc",
                        "$s8StoreKit11TransactionV6reasonAC6ReasonVvg"]
         for symbol in symbols {
             guard dlsym(candidate, symbol) != nil else { persist("FAIL export " + symbol); return }
         }
-        persist("PASS exports 4/4")
+        persist("PASS exports 5/5")
         persist("START independent SDK client load")
         guard let client = dlopen(frameworks + "/libStockReasonIOS.dylib", RTLD_NOW | RTLD_LOCAL | RTLD_FIRST) else {
             persist("FAIL client: " + (dlerror().map { String(cString: $0) } ?? "unknown")); return
