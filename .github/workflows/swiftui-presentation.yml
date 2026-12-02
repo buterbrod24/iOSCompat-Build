@@ -1,0 +1,68 @@
+name: SwiftUI presentation background compatibility research
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'swiftui-presentation/**'
+      - '.github/workflows/swiftui-presentation.yml'
+permissions:
+  contents: read
+jobs:
+  abi:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile independent SDK client and genuine opaque fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          p=swiftui-presentation
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          flags=(-target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone)
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name PresentationStock -emit-ir "$p/StockClient.swift" -o output/stock.ll
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name PresentationStock -emit-object "$p/StockClient.swift" -o "$RUNNER_TEMP/stock.o"
+          shasum -a 256 "$RUNNER_TEMP/stock.o" > "$RUNNER_TEMP/stock.sha"
+          xcrun nm -ju "$RUNNER_TEMP/stock.o" > output/imports.txt
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name PresentationCompat -emit-ir "$p/PresentationCandidate.swift" -o output/candidate.ll
+          python3 "$p/check.py" output/candidate.ll output/stock.ll output/imports.txt output/aliases.tsv | tee output/abi.txt
+          aliases=()
+          while read -r source target; do
+            aliases+=(-Xlinker -alias -Xlinker "$source" -Xlinker "$target")
+          done < output/aliases.tsv
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name PresentationCompat -emit-library "$p/PresentationCandidate.swift" "${aliases[@]}" -Xlinker -install_name -Xlinker @rpath/libPresentationCompat.dylib -o output/libPresentationCompat.dylib
+          shasum -a 256 -c "$RUNNER_TEMP/stock.sha"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -emit-library "$RUNNER_TEMP/stock.o" output/libPresentationCompat.dylib -Xlinker -install_name -Xlinker @rpath/libPresentationStock.dylib -Xlinker -rpath -Xlinker @loader_path -o output/libPresentationStock.dylib
+          xcrun nm -gU output/libPresentationCompat.dylib > output/exports.txt
+          xcrun nm -um output/libPresentationStock.dylib > output/bindings.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          exports={}
+          for line in Path('output/exports.txt').read_text().splitlines():
+              p=line.split()
+              if len(p)==3:
+                  try: exports[p[2]]=int(p[0],16)
+                  except ValueError: pass
+          bindings=Path('output/bindings.txt').read_text().splitlines()
+          for line in Path('output/aliases.tsv').read_text().splitlines():
+              source,target=line.split()
+              assert exports[source]==exports[target],target
+              matching=[l for l in bindings if target in l.split()]
+              assert len(matching)==1 and 'from libPresentationCompat' in matching[0],matching
+              print('PASS provider and alias address:',target)
+          PY
+          for lib in output/*.dylib; do
+            xcrun vtool -show-build "$lib" | tee "output/$(basename "$lib")-build.txt"
+            grep -Eq 'minos[[:space:]]+16\.2$' "output/$(basename "$lib")-build.txt"
+            xcrun otool -L "$lib" > "output/$(basename "$lib")-deps.txt"
+            codesign --force --sign - "$lib"
+            codesign --verify --strict "$lib"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: presentation-abi-evidence
+          path: output/
+          if-no-files-found: warn
