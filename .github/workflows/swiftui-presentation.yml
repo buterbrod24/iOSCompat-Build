@@ -72,12 +72,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable PresentationProbe' -c 'Set :CFBundleIdentifier net.ioscompat.presentationprobe' -c 'Set :CFBundleName PresentationProbe' -c 'Set :CFBundleDisplayName Presentation Probe' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
           xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library swiftui-presentation/DeviceProbe.swift -o "$app/PresentationProbe"
           xcrun vtool -show-build "$app/PresentationProbe" | tee output/probe-build.txt
-          grep -Eq 'minos[[:space:]]+16\.2
-        with:
-          name: presentation-abi-evidence
-          path: output/
-          if-no-files-found: warn
- output/probe-build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/probe-build.txt
           for lib in "$app/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
