@@ -1,0 +1,47 @@
+name: App-local ARM64 compatibility export candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/youtube-compat-exports.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build raw ARM64-only metadata and executor candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          flags=(-target arm64-apple-ios16.2 -isysroot "$sdk" -O2 -Wall -Wextra -Werror)
+          # Only non-arm64e raw descriptor ABI; no pointer signature changes.
+          xcrun --sdk iphoneos clang "${flags[@]}" -dynamiclib metadata-raw-abi/UnsignedCandidate.c -L "$sdk/usr/lib/swift" -lswiftCore -Wl,-install_name,@rpath/libMetaRawCandidate.dylib -o output/libMetaRawCandidate.dylib
+          xcrun --sdk iphoneos clang "${flags[@]}" -c executor-research/JobCandidate.c -o "$RUNNER_TEMP/executor.o"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone -module-name ExecutorResearch -emit-library executor-research/Candidate.swift "$RUNNER_TEMP/executor.o" -Xlinker -install_name -Xlinker @rpath/libExecutorResearch.dylib -Xlinker -alias -Xlinker _ioscompat_jobToUnowned -Xlinker '_$sScJyScJs3JobVncfC' -Xlinker -alias -Xlinker _ioscompat_executorJobToJob -Xlinker '_$ss3JobVyABs08ExecutorA0VncfC' -Xlinker -alias -Xlinker '_$sScf16ExecutorResearchE17compatSameContext5otherSbx_tF' -Xlinker '_$sScfsE31isSameExclusiveExecutionContext5otherSbx_tF' -Xlinker -alias -Xlinker '_$ss11GlobalActorP16ExecutorResearchE20compatAssertIsolated_4file4lineySSyXK_s12StaticStringVSutFZ' -Xlinker '_$ss11GlobalActorPsE14assertIsolated_4file4lineySSyXK_s12StaticStringVSutFZ' -o output/libExecutorResearch.dylib
+          for lib in output/*.dylib; do
+            xcrun nm -gU "$lib" > "output/$(basename "$lib")-exports.txt"
+            xcrun nm -um "$lib" > "output/$(basename "$lib")-imports.txt"
+            xcrun vtool -show-build "$lib" | tee "output/$(basename "$lib")-build.txt"
+            grep -Eq 'minos[[:space:]]+16\.2$' "output/$(basename "$lib")-build.txt"
+            codesign --force --sign - "$lib"
+            codesign --verify --strict "$lib"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('output/libExecutorResearch.dylib-exports.txt').read_text()
+          for n in ['_$sScJyScJs3JobVncfC','_$ss3JobVyABs08ExecutorA0VncfC','_$sScfsE31isSameExclusiveExecutionContext5otherSbx_tF','_$ss11GlobalActorPsE14assertIsolated_4file4lineySSyXK_s12StaticStringVSutFZ']:
+              assert any(l.split()[-1]==n for l in s.splitlines() if l.strip()),n
+          print('PASS 4 experimental Executor names; raw Metadata kept isolated until device and caller ABI verification.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: youtube-compat-exports-evidence
+          path: output/
+          if-no-files-found: warn
