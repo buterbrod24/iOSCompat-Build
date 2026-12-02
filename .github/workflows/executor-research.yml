@@ -1,4 +1,4 @@
-name: Native serial executor controls
+name: Executor callable ABI and isolation research
 on:
   workflow_dispatch:
   push:
@@ -9,59 +9,59 @@ on:
 permissions:
   contents: read
 jobs:
-  device-build:
+  abi:
     runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Compile with iOS 16.2 deployment target
-        run: |
-          set -euo pipefail
-          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
-          mkdir -p output
-          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library executor-research/Checks.swift executor-research/Measure.swift -o "$RUNNER_TEMP/executor-control"
-          xcrun vtool -show-build "$RUNNER_TEMP/executor-control" | tee output/build.txt
-          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: executor-build-evidence
-          path: output/build.txt
-          if-no-files-found: error
-  simulator:
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run serial executor controls
+      - name: Verify native job ownership and isolation
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p output
-          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
-          python3 - <<'PY' > "$RUNNER_TEMP/device.txt"
-          import json,os,pathlib,re
-          choices=[]
-          for runtime,items in json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"devices.json").read_text())["devices"].items():
-              m=re.search(r"\.iOS-(\d+)-(\d+)",runtime)
-              if not m or int(m.group(1))<17: continue
-              for item in items:
-                  if item.get("isAvailable") and item["name"].startswith("iPhone"): choices.append((int(m.group(1)),int(m.group(2)),item["udid"]))
-          if not choices: raise SystemExit("No iOS 17+ simulator")
-          print(max(choices)[2])
+          p=executor-research
+          xcrun clang -O2 -Wall -Wextra -Werror -c "$p/JobCandidate.c" -o "$RUNNER_TEMP/bridge.o"
+          for opt in Onone O; do
+            xcrun swiftc -target "$(uname -m)-apple-macos14.0" -swift-version 5 -parse-as-library -"$opt" "$p/Candidate.swift" "$p/Test.swift" "$RUNNER_TEMP/bridge.o" -o "$RUNNER_TEMP/test-$opt"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,subprocess
+          for opt in ('Onone','O'):
+              exe=str(Path(os.environ['RUNNER_TEMP'])/('test-'+opt))
+              p=subprocess.run([exe],capture_output=True,text=True,timeout=30)
+              Path('output/'+opt+'.txt').write_text(p.stdout+p.stderr)
+              assert p.returncode==0 and 'TOTAL 6/6' in p.stdout,(opt,p.stdout,p.stderr)
+              q=subprocess.run([exe,'--negative'],capture_output=True,text=True,timeout=30)
+              Path('output/negative-'+opt+'.txt').write_text(str(q.returncode)+'\n'+q.stdout+q.stderr)
+              assert q.returncode!=0 and any(x in q.stderr for x in ('Unexpected isolation context','wrong actor','Incorrect actor executor assumption')),(opt,q.returncode,q.stderr)
+              print(opt,'PASS 6 positive and separate negative process')
           PY
-          device="$(cat "$RUNNER_TEMP/device.txt")"
-          xcrun simctl boot "$device" || true
-          xcrun simctl bootstatus "$device" -b
-          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-          xcrun --sdk iphonesimulator swiftc -target "$(uname -m)-apple-ios16.2-simulator" -sdk "$sdk" -swift-version 5 -parse-as-library executor-research/Checks.swift executor-research/Measure.swift -o "$RUNNER_TEMP/executor-tests"
-          xcrun simctl spawn "$device" "$RUNNER_TEMP/executor-tests" | tee output/results.txt
-          grep -Fx 'TOTAL 4/4' output/results.txt
+      - name: Compile ARM64 candidate and compare stock Swift ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          p=executor-research
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone -module-name ExecutorResearch -emit-ir "$p/Candidate.swift" -o output/candidate.ll
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -sdk "$sdk" -swift-version 5 -parse-as-library -Onone -emit-ir "$p/Stock.swift" -o output/stock.ll
+          xcrun --sdk iphoneos clang -target arm64-apple-ios16.2 -isysroot "$sdk" -O2 -Wall -Wextra -Werror -S -emit-llvm "$p/JobCandidate.c" -o output/bridge.ll
+          python3 "$p/check.py" output/candidate.ll output/stock.ll output/bridge.ll | tee output/abi.txt
+          xcrun --sdk iphoneos clang -target arm64-apple-ios16.2 -isysroot "$sdk" -O2 -Wall -Wextra -Werror -c "$p/JobCandidate.c" -o "$RUNNER_TEMP/ios-bridge.o"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone -module-name ExecutorResearch -emit-library "$p/Candidate.swift" "$RUNNER_TEMP/ios-bridge.o" -Xlinker -install_name -Xlinker @rpath/libExecutorResearch.dylib -o output/libExecutorResearch.dylib
+          xcrun nm -gjU output/libExecutorResearch.dylib > output/exports.txt
+          xcrun nm -um output/libExecutorResearch.dylib > output/imports.txt
+          grep -F 'swift_task_isCurrentExecutor' output/imports.txt
+          grep -Fx '_ioscompat_jobToUnowned' output/exports.txt
+          grep -Fx '_ioscompat_executorJobToJob' output/exports.txt
+          xcrun vtool -show-build output/libExecutorResearch.dylib | tee output/build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
+          xcrun otool -L output/libExecutorResearch.dylib > output/deps.txt
+          codesign --force --sign - output/libExecutorResearch.dylib
+          codesign --verify --strict output/libExecutorResearch.dylib
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: executor-simulator-results
-          path: output/results.txt
+          name: executor-research-evidence
+          path: output/
           if-no-files-found: warn
-      - name: Shutdown simulator
-        if: always()
-        run: |
-          if test -s "$RUNNER_TEMP/device.txt"; then xcrun simctl shutdown "$(cat "$RUNNER_TEMP/device.txt")" || true; fi
