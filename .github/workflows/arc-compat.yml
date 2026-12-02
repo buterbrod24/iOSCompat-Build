@@ -1,0 +1,75 @@
+name: ARM64 ARC compatibility probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'arc-compat/**'
+      - '.github/workflows/arc-compat.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify research candidate and independent driver
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output output-device
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          python3 arc-compat/generate.py output
+          flags=(-target arm64-apple-ios16.2 -isysroot "$sdk")
+          xcrun --sdk iphoneos clang "${flags[@]}" -dynamiclib output/ARCCompat.s -L "$sdk/usr/lib/swift" -lswiftCore -Wl,-install_name,@rpath/libSwiftARCCompat.dylib -o output/libSwiftARCCompat.dylib
+          xcrun --sdk iphoneos clang "${flags[@]}" -dynamiclib output/Driver.s output/libSwiftARCCompat.dylib -Wl,-install_name,@rpath/libARCDriver.dylib -Wl,-rpath,@loader_path -o output/libARCDriver.dylib
+          xcrun nm -gjU output/libSwiftARCCompat.dylib > output/exports.txt
+          xcrun nm -um output/libARCDriver.dylib > output/bindings.txt
+          xcrun nm -um output/libSwiftARCCompat.dylib > output/imports.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          expected=set(Path('output/expected.txt').read_text().splitlines())
+          actual=set(Path('output/exports.txt').read_text().splitlines())
+          assert expected <= actual, expected-actual
+          bindings=Path('output/bindings.txt').read_text().splitlines()
+          imports=Path('output/imports.txt').read_text().splitlines()
+          for n in expected:
+              matches=[l for l in bindings if n in l.split()]
+              assert len(matches)==1 and 'from libSwiftARCCompat' in matches[0], matches
+          for n in ['_swift_retain','_swift_release']:
+              assert any(n in l.split() and 'from libswiftCore' in l for l in imports), n
+          print('PASS 39/39 exports and driver providers; legacy retain/release providers confirmed')
+          PY
+          for lib in output/*.dylib; do
+            xcrun vtool -show-build "$lib" | tee "output/$(basename "$lib")-build.txt"
+            grep -Eq 'minos[[:space:]]+16\.2$' "output/$(basename "$lib")-build.txt"
+            xcrun otool -L "$lib" > "output/$(basename "$lib")-deps.txt"
+          done
+      - name: Package original diagnostic app
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          app="$PWD/build/arc-probe/Payload/ARCProbe.app"
+          mkdir -p "$app/Frameworks"
+          cp output/*.dylib "$app/Frameworks/"
+          cp unified/Info.plist "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable ARCProbe' -c 'Set :CFBundleIdentifier net.ioscompat.arcprobe' -c 'Set :CFBundleName ARCProbe' -c 'Set :CFBundleDisplayName ARC Probe' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library arc-compat/Probe.swift -o "$app/ARCProbe"
+          for lib in "$app/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          (cd build/arc-probe && zip -qry "$GITHUB_WORKSPACE/output-device/ARCProbe-0.1.0.ipa" Payload)
+          unzip -t output-device/ARCProbe-0.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arc-device-probe
+          path: output-device/ARCProbe-0.1.0.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arc-evidence
+          path: output/
+          if-no-files-found: warn
