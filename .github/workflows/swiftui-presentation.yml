@@ -60,6 +60,34 @@ jobs:
             codesign --force --sign - "$lib"
             codesign --verify --strict "$lib"
           done
+      - name: Package original diagnostic app
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          app="$PWD/build/presentation-probe/Payload/PresentationProbe.app"
+          mkdir -p "$app/Frameworks" output-device
+          cp output/libPresentationCompat.dylib output/libPresentationStock.dylib "$app/Frameworks/"
+          cp unified/Info.plist "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable PresentationProbe' -c 'Set :CFBundleIdentifier net.ioscompat.presentationprobe' -c 'Set :CFBundleName PresentationProbe' -c 'Set :CFBundleDisplayName Presentation Probe' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library swiftui-presentation/DeviceProbe.swift -o "$app/PresentationProbe"
+          xcrun vtool -show-build "$app/PresentationProbe" | tee output/probe-build.txt
+          grep -Eq 'minos[[:space:]]+16\.2
+        with:
+          name: presentation-abi-evidence
+          path: output/
+          if-no-files-found: warn
+ output/probe-build.txt
+          for lib in "$app/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          (cd build/presentation-probe && zip -qry "$GITHUB_WORKSPACE/output-device/PresentationProbe-0.1.0.ipa" Payload)
+          unzip -t output-device/PresentationProbe-0.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: presentation-device-probe
+          path: output-device/PresentationProbe-0.1.0.ipa
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

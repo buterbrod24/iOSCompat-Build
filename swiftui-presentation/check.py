@@ -4,7 +4,11 @@ candidate, stock, imports = (Path(p).read_text() for p in sys.argv[1:4])
 target = '$s7SwiftUI4ViewPAAE22presentationBackgroundyQrqd__AA10ShapeStyleRd__lF'
 desc = target + 'QOMQ'
 names = set(re.findall(r'@"(\$s[^"]+)"', candidate))
-options = sorted(n for n in names if 'compatPresentationBackground' in n and n.endswith('lF') and 'QO' not in n)
+# Swift mangling uses substitutions, so match the actual defined function and descriptor.
+options = []
+for n in re.findall(r'^define\b[^\n]*?swiftcc[^\n]*?@"(\$s[^"]+)"\(', candidate, re.M):
+    if n.startswith('$s7SwiftUI4ViewP18PresentationCompatE') and n.endswith('yQrqd__AA10ShapeStyleRd__lF') and re.search(r'^@"'+re.escape(n+'QOMQ')+r'" = constant ',candidate,re.M):
+        options.append(n)
 assert len(options)==1, options
 source=options[0]
 assert source+'QOMQ' in names, 'candidate has no genuine opaque descriptor'
