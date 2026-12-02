@@ -1,0 +1,62 @@
+name: Native resilient executor backdeployment probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'executor-backdeploy/**'
+      - '.github/workflows/executor-backdeploy.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test original fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output output-device
+          p=executor-backdeploy
+          for opt in Onone O; do
+            xcrun swiftc -swift-version 5 -parse-as-library -"$opt" "$p/Fixture.swift" "$p/Host.swift" -o "$RUNNER_TEMP/fixture-$opt"
+            "$RUNNER_TEMP/fixture-$opt" | tee "output/host-$opt.txt"
+            grep -Fx 'TOTAL 5/5' "output/host-$opt.txt"
+          done
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone -module-name ExecutorBackdeploy -emit-ir "$p/Fixture.swift" -o output/fixture.ll
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone -module-name ExecutorBackdeploy -emit-library "$p/Fixture.swift" -Xlinker -install_name -Xlinker @rpath/libExecutorBackdeploy.dylib -o output/libExecutorBackdeploy.dylib
+          xcrun nm -um output/libExecutorBackdeploy.dylib > output/imports.txt
+          python3 "$p/check.py" output/imports.txt | tee output/gate.txt
+          xcrun vtool -show-build output/libExecutorBackdeploy.dylib | tee output/build.txt
+          grep -Eq 'minos[[:space:]]+16\.2$' output/build.txt
+          xcrun otool -L output/libExecutorBackdeploy.dylib > output/deps.txt
+      - name: Package original diagnostic app
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          app="$PWD/build/executor-backdeploy/Payload/ExecutorBackdeployProbe.app"
+          mkdir -p "$app/Frameworks"
+          cp output/libExecutorBackdeploy.dylib "$app/Frameworks/"
+          cp unified/Info.plist "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable ExecutorBackdeployProbe' -c 'Set :CFBundleIdentifier net.ioscompat.executorbackdeployprobe' -c 'Set :CFBundleName ExecutorBackdeployProbe' -c 'Set :CFBundleDisplayName Executor Backdeploy' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library executor-backdeploy/Probe.swift -o "$app/ExecutorBackdeployProbe"
+          codesign --force --sign - "$app/Frameworks/libExecutorBackdeploy.dylib"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          (cd build/executor-backdeploy && zip -qry "$GITHUB_WORKSPACE/output-device/ExecutorBackdeployProbe-0.1.0.ipa" Payload)
+          unzip -t output-device/ExecutorBackdeployProbe-0.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: executor-backdeploy-device-probe
+          path: output-device/ExecutorBackdeployProbe-0.1.0.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: executor-backdeploy-evidence
+          path: output/
+          if-no-files-found: warn
