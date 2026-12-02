@@ -1,0 +1,88 @@
+name: AsyncStream ABI compatibility probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'stream-abi/**'
+      - '.github/workflows/stream-abi.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile independent stock client and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output output-device
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          flags=(-target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone)
+          p=stream-abi
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name StreamStock -emit-ir "$p/Stock.swift" -o output/stock.ll
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name StreamStock -emit-object "$p/Stock.swift" -o "$RUNNER_TEMP/stock.o"
+          shasum -a 256 "$RUNNER_TEMP/stock.o" > "$RUNNER_TEMP/stock.sha"
+          xcrun nm -ju "$RUNNER_TEMP/stock.o" > output/imports.txt
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name StreamABICompat -emit-ir "$p/Candidate.swift" -o output/candidate.ll
+          python3 "$p/check.py" output/candidate.ll output/stock.ll output/imports.txt output/aliases.tsv | tee output/abi.txt
+          aliases=()
+          while read -r source target; do
+            aliases+=(-Xlinker -alias -Xlinker "$source" -Xlinker "$target")
+          done < output/aliases.tsv
+          xcrun --sdk iphoneos swiftc "${flags[@]}" -module-name StreamABICompat -emit-library "$p/Candidate.swift" "${aliases[@]}" -Xlinker -install_name -Xlinker @rpath/libStreamABICompat.dylib -o output/libStreamABICompat.dylib
+          shasum -a 256 -c "$RUNNER_TEMP/stock.sha"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -emit-library "$RUNNER_TEMP/stock.o" output/libStreamABICompat.dylib -Xlinker -install_name -Xlinker @rpath/libStreamStock.dylib -Xlinker -rpath -Xlinker @loader_path -o output/libStreamStock.dylib
+          xcrun nm -gU output/libStreamABICompat.dylib > output/exports.txt
+          xcrun nm -um output/libStreamStock.dylib > output/bindings.txt
+          xcrun nm -um output/libStreamABICompat.dylib > output/candidate-imports.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          exports={}
+          for line in Path('output/exports.txt').read_text().splitlines():
+              p=line.split()
+              if len(p)==3:
+                  try: exports[p[2]]=int(p[0],16)
+                  except ValueError: pass
+          bindings=Path('output/bindings.txt').read_text().splitlines()
+          for line in Path('output/aliases.tsv').read_text().splitlines():
+              source,target=line.split()
+              assert exports[source]==exports[target],target
+              matching=[l for l in bindings if target in l.split()]
+              assert len(matching)==1 and 'from libStreamABICompat' in matching[0],matching
+              print('PASS provider and alias address:',target)
+          PY
+          for lib in output/*.dylib; do
+            xcrun vtool -show-build "$lib" | tee "output/$(basename "$lib")-build.txt"
+            grep -Eq 'minos[[:space:]]+16\.2$' "output/$(basename "$lib")-build.txt"
+            xcrun otool -L "$lib" > "output/$(basename "$lib")-deps.txt"
+          done
+      - name: Package original diagnostic app
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          app="$PWD/build/stream-probe/Payload/StreamProbe.app"
+          mkdir -p "$app/Frameworks"
+          cp output/*.dylib "$app/Frameworks/"
+          cp unified/Info.plist "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable StreamProbe' -c 'Set :CFBundleIdentifier net.ioscompat.streamprobe' -c 'Set :CFBundleName StreamProbe' -c 'Set :CFBundleDisplayName Stream Probe' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library stream-abi/Probe.swift -o "$app/StreamProbe"
+          for lib in "$app/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          (cd build/stream-probe && zip -qry "$GITHUB_WORKSPACE/output-device/StreamProbe-0.1.0.ipa" Payload)
+          unzip -t output-device/StreamProbe-0.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stream-device-probe
+          path: output-device/StreamProbe-0.1.0.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-abi-evidence
+          path: output/
+          if-no-files-found: warn
