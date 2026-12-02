@@ -1,0 +1,82 @@
+name: Raw descriptor metadata ABI device probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'metadata-raw-abi/**'
+      - '.github/workflows/metadata-raw-abi.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile isolated raw ABI candidate and fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output output-device
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          p=metadata-raw-abi
+          xcrun --sdk iphoneos clang -target arm64-apple-ios16.2 -isysroot "$sdk" -O2 -Wall -Wextra -Werror -dynamiclib "$p/UnsignedCandidate.c" -L "$sdk/usr/lib/swift" -lswiftCore -Wl,-install_name,@rpath/libMetaRawCandidate.dylib -o output/libMetaRawCandidate.dylib
+          if xcrun --sdk iphoneos clang -target arm64e-apple-ios16.2 -isysroot "$sdk" -c "$p/UnsignedCandidate.c" -o "$RUNNER_TEMP/forbidden.o" > output/arm64e-rejection.txt 2>&1; then
+            echo "Unexpected ARM64e acceptance"; exit 1
+          fi
+          grep -F 'signed-pointer targets are excluded' output/arm64e-rejection.txt
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library -enable-library-evolution -Onone -module-name MetaFixture -emit-library "$p/Fixture.swift" -Xlinker -install_name -Xlinker @rpath/libMetaFixture.dylib -o output/libMetaFixture.dylib
+          xcrun --sdk iphoneos clang -target arm64-apple-ios16.2 -isysroot "$sdk" -O2 -Wall -Wextra -Werror -dynamiclib "$p/Driver.c" -Wl,-install_name,@rpath/libMetaDriver.dylib -o output/libMetaDriver.dylib
+          xcrun nm -gjU output/libMetaRawCandidate.dylib > output/candidate-exports.txt
+          xcrun nm -um output/libMetaRawCandidate.dylib > output/candidate-imports.txt
+          xcrun nm -gjU output/libMetaFixture.dylib > output/fixture-exports.txt
+          xcrun nm -um output/libMetaFixture.dylib > output/fixture-imports.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          names=['conformsToProtocol','getOpaqueTypeMetadata','getOpaqueTypeConformance','getTypeByMangledNameInContext','getTypeByMangledNameInContextInMetadataState']
+          ex=set(Path('output/candidate-exports.txt').read_text().splitlines())
+          imports=Path('output/candidate-imports.txt').read_text().splitlines()
+          fx=set(Path('output/fixture-exports.txt').read_text().splitlines())
+          for n in names:
+              assert '_ioscompat_'+n+'2' in ex,n
+              assert not '_swift_'+n+'2' in ex,n
+              assert any('_swift_'+n in l.split() and 'from libswiftCore' in l for l in imports),n
+          for n in ['_$s11MetaFixture6MarkerMp','_$s11MetaFixture3BoxVMn','_$s11MetaFixture9opaqueIntQryFQOMQ','_$s11MetaFixture12opaqueStringQryFQOMQ','_$s11MetaFixture13opaqueGenericyQrxSQRzlFQOMQ','_fixture_metadata']:
+              assert n in fx,n
+          for line in Path('output/fixture-imports.txt').read_text().splitlines():
+              assert not any('_swift_'+n+'2' in line.split() for n in names),line
+          print('PASS 5 research exports, 5 legacy providers, 6 fixture exports; no new entrypoints in fixture')
+          PY
+          for lib in output/*.dylib; do
+            xcrun vtool -show-build "$lib" | tee "output/$(basename "$lib")-build.txt"
+            grep -Eq 'minos[[:space:]]+16\.2$' "output/$(basename "$lib")-build.txt"
+            xcrun otool -L "$lib" > "output/$(basename "$lib")-deps.txt"
+          done
+      - name: Package original diagnostic app
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          app="$PWD/build/metadata-raw/Payload/MetadataRawProbe.app"
+          mkdir -p "$app/Frameworks"
+          cp output/*.dylib "$app/Frameworks/"
+          cp unified/Info.plist "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable MetadataRawProbe' -c 'Set :CFBundleIdentifier net.ioscompat.metadatarawprobe' -c 'Set :CFBundleName MetadataRawProbe' -c 'Set :CFBundleDisplayName Metadata Raw Probe' -c 'Set :CFBundleShortVersionString 0.1.0' -c 'Set :CFBundleVersion 1' "$app/Info.plist"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -sdk "$sdk" -swift-version 5 -parse-as-library metadata-raw-abi/Probe.swift -o "$app/MetadataRawProbe"
+          for lib in "$app/Frameworks/"*.dylib; do codesign --force --sign - "$lib"; done
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          (cd build/metadata-raw && zip -qry "$GITHUB_WORKSPACE/output-device/MetadataRawProbe-0.1.0.ipa" Payload)
+          unzip -t output-device/MetadataRawProbe-0.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metadata-raw-device-probe
+          path: output-device/MetadataRawProbe-0.1.0.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: metadata-raw-evidence
+          path: output/
+          if-no-files-found: warn
