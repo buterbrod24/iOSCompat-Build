@@ -53,6 +53,7 @@ private struct ProbeView: View {
         typealias Callback = @convention(c) (Int32) -> Void
         typealias Start = @convention(c) (Callback) -> Void
         persist("START async stream tests")
-        unsafeBitCast(entry,to: Start.self) { mask in completed(mask) }
+        let start = unsafeBitCast(entry, to: Start.self)
+        start({ mask in completed(mask) })
     }
 }
